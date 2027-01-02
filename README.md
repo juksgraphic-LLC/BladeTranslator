@@ -40,44 +40,43 @@ composer require juksgraphic/bladetranslator
 
 ## Quick Start
 
-### 1. Configuration (`TranslatorConfig`)
-
-Initialize the package configuration with your project settings:
+### 1. Configure
 
 ```php
 use Juksgraphic\BladeTranslator\Dto\TranslatorConfig;
+use Juksgraphic\BladeTranslator\Storage\JsonFileStore;
 
 $config = new TranslatorConfig(
+    translationsPath: __DIR__.'/lang',
     sourceLocale: 'fr',
     targetLocales: ['en', 'es'],
-    translationsPath: resource_path('lang'),
-    viewsPath: resource_path('views'),
-    batchSize: 10,
+    doNotTranslate: ['Juksgraphic'],
+    viewsPath: __DIR__.'/views',
 );
+
+$store = new JsonFileStore($config);
 ```
 
-### 2. Extract and Translate Blade Views (`PageTranslator`)
-
-Use `PageTranslator` alongside your custom AI provider (implementing `ProviderInterface`):
+### 2. Extract and translate (a command or an admin action)
 
 ```php
 use Juksgraphic\BladeTranslator\PageTranslator;
-use Juksgraphic\BladeTranslator\Providers\CerebrasProvider; // OpenAI, Cerebras, etc.
+use Juksgraphic\BladeTranslator\Providers\CerebrasProvider;
 
-$provider   = new CerebrasProvider("your-cerebras-api-key" , "your-model-use");
+$translator = PageTranslator::make(new CerebrasProvider($apiKey, $model), $config);
 
-$translator = PageTranslator::make($provider, $config)
+// Blade file -> lang/fr/pages/pages/about.json
+$translator->generate(__DIR__.'/views/pages/about.blade.php');
 
-// 1. Extract translatable keys from a Blade view
-$extractedKeys = $translator->generate(resource_path('views/pages/about.blade.php'));
-
-// 2. Translate the domain/slug into configured target locales
-$translations = $translator->translate('pages/about', ['en', 'es']);
+// -> lang/en/... and lang/es/...
+$translator->translate('pages/about');
 ```
 
-### 3. Load Translations (`TranslationLoader`)
+`generate()` does **not** change your Blade file: replace the texts yourself, with the keys of the JSON.
+Both methods only **add missing keys**. Your manual corrections are never overwritten, and a text changed in the view
+keeps its old value until you delete its key from the JSON files.
 
-Retrieve translated strings seamlessly with variable interpolation and fallback handling:
+### 3. Show the texts (on every page, no AI call)
 
 ```php
 use Juksgraphic\BladeTranslator\TranslationLoader;
@@ -86,14 +85,41 @@ $loader = new TranslationLoader(
     store: $store,
     locale: 'en',
     fallbackLocales: ['fr'],
-    onError: function (\Throwable $e) {
-        logger()->error('Translation loading error: ' . $e->getMessage());
-    }
+    onError: fn (Throwable $e) => error_log($e->getMessage()),
 );
 
-// Returns: "Hello John" (interpolated from "Hello :user" or "Hello {user}")
-echo $loader->get('pages/about', 'welcome', ['user' => 'John']);
+$t = fn (string $key, array $replace = []) => $loader->get('pages/about', $key, $replace);
 ```
+
+```blade
+<h1>{{ $t('hero.title', ['name' => $user->name]) }}</h1>
+```
+
+---
+
+## Security
+
+- **Texts are not escaped.** Print them with `{{ }}`. Extraction may keep tags such as `<strong>`: if you print with
+  `{!! !!}`, escape the replaced values yourself (`['name' => e($name)]`).
+- **Your Blade files are sent to the AI provider**, PHP code and `<script>` included: no secret in a view.
+- Read the translations before you publish them: keys and variables are checked, the meaning is not.
+
+---
+
+## Project structure and docs
+
+| Folder | Job |
+|---|---|
+| [`src`](src/README.md) | `PageTranslator`, `TranslationLoader` and the dependency rule |
+| [`src/Contracts`](src/Contracts/README.md) | Interfaces: replace the AI, the storage, the prompts... |
+| [`src/Dto`](src/Dto/README.md) | Every option of `TranslatorConfig` and `ProviderOptions` |
+| [`src/Providers`](src/Providers/README.md) | AI providers, retries, `FakeProvider` |
+| [`src/Storage`](src/Storage/README.md) | JSON files |
+| [`src/Support`](src/Support/README.md) | Prompts, validation, `SlugCatalog` for an admin screen |
+| [`src/Exceptions`](src/Exceptions/README.md) | Errors |
+| [`tests`](tests/README.md) | Tests |
+
+`architecture.docx` is the full guide: how it works, class by class.
 
 ---
 
